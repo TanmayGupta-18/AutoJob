@@ -1,0 +1,140 @@
+"""Centralized configuration management and startup environment validation."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, ValidationError, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class ConfigurationError(RuntimeError):
+    """Raised when required environment variables are missing or invalid."""
+
+
+class Settings(BaseSettings):
+    """Application settings loaded from environment variables and .env files."""
+
+    model_config = SettingsConfigDict(
+        env_file=(".env", "../.env"),
+        env_file_encoding="utf-8",
+        case_sensitive=True,
+        extra="ignore",
+    )
+
+    APP_NAME: str = "AI Job Assistant"
+    APP_VERSION: str = "0.1.0"
+    APP_ENV: Literal["development", "staging", "production", "test"] = "development"
+    APP_DEBUG: bool = False
+    APP_SECRET_KEY: str = Field(
+        ...,
+        description="Required application secret key for signing/session primitives.",
+    )
+    LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+
+    DATABASE_URL: str = Field(
+        ...,
+        description="PostgreSQL SQLAlchemy connection URL (e.g. postgresql+psycopg://...).",
+    )
+
+    FRONTEND_URL: str = "http://localhost:5173"
+    BACKEND_URL: str = "http://localhost:8000"
+    CORS_ORIGINS: str = "http://localhost:5173"
+
+    STORAGE_PATH: Path = Path("./storage")
+    API_V1_PREFIX: str = "/api/v1"
+
+    # Embedding configuration: intentionally unset until an embedding model is chosen in Phase 2.
+    EMBEDDING_MODEL_NAME: str | None = None
+    EMBEDDING_DIMENSION: int | None = None
+
+    @field_validator("APP_SECRET_KEY")
+    @classmethod
+    def validate_secret_key(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError(
+                "APP_SECRET_KEY must not be empty. Set a non-empty secret in .env."
+            )
+        if cleaned == "change-me-to-a-secure-random-string-in-production":
+            # Allowed in local dev/test for convenience, forbidden in staging/production via model check if needed.
+            return cleaned
+        return cleaned
+
+    @field_validator("DATABASE_URL")
+    @classmethod
+    def validate_database_url(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("DATABASE_URL must not be empty.")
+        if not cleaned.startswith(("postgresql://", "postgresql+psycopg://")):
+            raise ValueError(
+                "DATABASE_URL must be a PostgreSQL connection URL "
+                "(e.g. postgresql+psycopg://user:password@host:5432/job_assistant)."
+            )
+        return cleaned
+
+    @field_validator("EMBEDDING_DIMENSION", mode="before")
+    @classmethod
+    def validate_embedding_dimension(cls, value: object) -> int | None:
+        if value is None or value == "":
+            return None
+        parsed = int(value)  # type: ignore[arg-type]
+        if parsed <= 0:
+            raise ValueError("EMBEDDING_DIMENSION must be a positive integer.")
+        return parsed
+
+    @field_validator("EMBEDDING_MODEL_NAME", mode="before")
+    @classmethod
+    def normalize_optional_str(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        cleaned = str(value).strip()
+        return cleaned or None
+
+    @property
+    def cors_origins_list(self) -> list[str]:
+        """Parse comma-separated CORS origins into a clean list."""
+        origins = [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
+        return origins
+
+    def ensure_storage_directory(self) -> Path:
+        """Create the local storage directory if it does not yet exist."""
+        resolved = self.STORAGE_PATH.resolve()
+        resolved.mkdir(parents=True, exist_ok=True)
+        return resolved
+
+
+def validate_settings(settings_cls: type[Settings] = Settings) -> Settings:
+    """Instantiate Settings and raise a clear ConfigurationError on failure."""
+    try:
+        instance = settings_cls()
+        if instance.APP_ENV in ("staging", "production") and (
+            instance.APP_SECRET_KEY == "change-me-to-a-secure-random-string-in-production"
+            or len(instance.APP_SECRET_KEY) < 32
+        ):
+            raise ConfigurationError(
+                "Invalid configuration: APP_SECRET_KEY must be at least 32 characters "
+                "and must not use the example placeholder in staging/production."
+            )
+        return instance
+    except ValidationError as exc:
+        problems: list[str] = []
+        for err in exc.errors():
+            loc = ".".join(str(part) for part in err["loc"])
+            msg = err["msg"]
+            problems.append(f"  - {loc}: {msg}")
+        formatted = "\n".join(problems)
+        raise ConfigurationError(
+            "Startup configuration validation failed. "
+            "Check your environment variables or .env file:\n"
+            f"{formatted}"
+        ) from exc
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return cached validated application settings."""
+    return validate_settings()
