@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 # Ensure test settings are valid before importing app modules if env vars aren't pre-set.
 os.environ.setdefault("APP_ENV", "test")
+os.environ["APP_DEBUG"] = "false"
 os.environ.setdefault("APP_SECRET_KEY", "test-secret-key-for-pytest-suite-0123456789")
 os.environ.setdefault(
     "DATABASE_URL",
