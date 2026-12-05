@@ -47,3 +47,7 @@ Backend/migrations/data unchanged. Phase 4 not started.
 
 Root cause: axios default `Content-Type: application/json` serialized File to `{}`.
 Fixed in httpClient + profileService/jobService FormData uploads. Backend unchanged.
+
+## Phase 4 (2026-12-05)
+Implemented: providers (Groq/OpenRouter/Cloudflare BGE-M3) with retry+fallback, requirement extraction, evidence matching (lexical → embeddings → LLM judge), explainable scoring, persistence on existing tables, `/api/v1/matching/*`, Recommendations page.
+Verified in authoring sandbox: 39 provider/logic unit tests. NOT run there (no Docker/FastAPI/SQLAlchemy/npm): `test_job_matching_api.py`, frontend tests/type-check. Run the commands in README.

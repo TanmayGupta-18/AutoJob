@@ -1,1 +1,1 @@
-"""Semantic embedding configuration and utilities."""
+"""Embedding configuration, providers and similarity helpers."""

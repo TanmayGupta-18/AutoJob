@@ -6,7 +6,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, ValidationError, field_validator
+from pydantic import Field, SecretStr, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -65,6 +65,49 @@ class Settings(BaseSettings):
     JOB_SEARCH_MAX_RESULTS_PER_PAGE: int = 50
     JD_MAX_RESPONSE_BYTES: int = 2_000_000
     JD_MAX_REDIRECTS: int = 5
+
+    # AI providers (all optional; unconfigured providers are skipped at runtime).
+    # Credentials come only from the environment and are never logged or returned by the API.
+    GROQ_API_KEY: SecretStr | None = None
+    GROQ_MODEL: str = "openai/gpt-oss-20b"
+    GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
+    OPENROUTER_API_KEY: SecretStr | None = None
+    OPENROUTER_MODEL: str = "meta-llama/llama-3.3-70b-instruct"
+    OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
+    CLOUDFLARE_ACCOUNT_ID: str | None = None
+    CLOUDFLARE_API_TOKEN: SecretStr | None = None
+    CLOUDFLARE_EMBEDDING_MODEL: str = "@cf/baai/bge-m3"
+    CLOUDFLARE_API_BASE_URL: str = "https://api.cloudflare.com/client/v4"
+    AI_REQUEST_TIMEOUT_SECONDS: float = Field(default=30.0, gt=0, le=300)
+    # General retries, primarily for embeddings.
+    AI_MAX_RETRIES: int = Field(default=2, ge=0, le=6)
+    # LLM calls should fail over quickly instead of repeatedly hitting rate limits.
+    AI_LLM_MAX_RETRIES: int = Field(default=0, ge=0, le=3)
+
+    # Job matching thresholds (cosine similarity on BGE-M3 embeddings).
+    MATCH_SEMANTIC_MATCH_THRESHOLD: float = Field(default=0.82, ge=0, le=1)
+    MATCH_SEMANTIC_PARTIAL_THRESHOLD: float = Field(default=0.68, ge=0, le=1)
+    MATCH_SEMANTIC_LOW_THRESHOLD: float = Field(default=0.50, ge=0, le=1)
+    MATCH_MAX_LLM_JUDGE_ITEMS: int = Field(default=12, ge=0, le=40)
+
+    @field_validator("GROQ_API_KEY", "OPENROUTER_API_KEY", "CLOUDFLARE_API_TOKEN", mode="before")
+    @classmethod
+    def blank_secret_is_none(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("CLOUDFLARE_ACCOUNT_ID", mode="before")
+    @classmethod
+    def blank_account_is_none(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    def secret(self, name: str) -> str | None:
+        """Return the plain value of a SecretStr setting, or None when unset."""
+        value = getattr(self, name, None)
+        return value.get_secret_value().strip() or None if value is not None else None
 
     @field_validator("APP_SECRET_KEY")
     @classmethod

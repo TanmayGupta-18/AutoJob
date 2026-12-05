@@ -60,3 +60,14 @@ npm.cmd test
 ```
 
 Backend tests use the Compose PostgreSQL database and roll back their fixture transactions. Frontend tests mock the API service. Phase 1 navigation and health tests remain in the suite.
+
+## Phase 4 — AI job matching & recommendations
+
+No new migration: matching reuses `job_requirements`, `job_matches`, `skill_gap_analysis` and the existing pgvector columns.
+
+1. Add `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` to `.env` (see `.env.example`). Without them the app still works in reduced mode (keyword/rule matching).
+2. `docker compose up -d --build` (never `down -v`).
+3. Tests: `docker compose exec -T backend python -m pytest -q` and `docker compose exec -T frontend npm test`.
+4. Open `http://localhost:5173/recommendations` → **Find matches**. API docs: `http://localhost:8000/docs` (`/api/v1/matching/*`).
+
+Key behaviour: requirements the profile gives no evidence for are **UNKNOWN**, not gaps. `MISSING` only comes from a rejected skill, a confident LLM verdict or fully unrelated evidence on a filled-in profile, or a clearly lower degree level.

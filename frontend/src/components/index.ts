@@ -6,3 +6,4 @@ export * from "./ui/ErrorState";
 export * from "./ui/LoadingState";
 export * from "./ui/PageHeader";
 export * from "./ui/StatusBadge";
+export * from "./matching/MatchCard";

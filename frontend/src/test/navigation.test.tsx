@@ -32,6 +32,23 @@ vi.mock("../services/jobService", async (importOriginal) => {
   };
 });
 
+vi.mock("../services/matchingService", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../services/matchingService")>();
+  return {
+    ...actual,
+    matchingService: {
+      ...actual.matchingService,
+      getRecommendations: vi
+        .fn()
+        .mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0, profile: { exists: false, skills_count: 0, evidence_items: 0 } }),
+      getStatus: vi.fn().mockResolvedValue({
+        ai: { groq_configured: true, openrouter_configured: false, embeddings_configured: true, embedding_model: "m", llm_available: true },
+        profile: { exists: false, skills_count: 0, evidence_items: 0 },
+      }),
+    },
+  };
+});
+
 vi.mock("../services", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../services")>();
   return {
