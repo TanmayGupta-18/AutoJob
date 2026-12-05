@@ -75,7 +75,16 @@ def evaluate_one(
 ) -> MatchDetail:
     profile, candidate = service.load_profile_and_candidate(db)
     job = service.get_job_or_404(db, job_id)
-    match, _ = service.evaluate_job(db, settings, toolkit, job, profile, candidate, force=body.force)
+    match, _ = service.evaluate_job(
+        db,
+        settings,
+        toolkit,
+        job,
+        profile,
+        candidate,
+        force=body.force,
+        force_extraction=body.force_extraction,
+    )
     db.commit()
     return MatchDetail.model_validate(service.match_detail(match, job, service.candidate_fingerprint(candidate)))
 

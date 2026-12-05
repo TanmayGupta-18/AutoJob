@@ -122,6 +122,7 @@ class RecommendationsResponse(BaseSchema):
 
 class EvaluateJobRequest(BaseSchema):
     force: bool = False
+    force_extraction: bool = False
 
 
 class BatchEvaluateRequest(BaseSchema):

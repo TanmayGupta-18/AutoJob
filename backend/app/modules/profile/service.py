@@ -350,7 +350,7 @@ def detect_conflicts(
     for section in SECTION_NAMES:
         existing_items = [item for item in current_items if item.section_type == section]
         for index, incoming in enumerate(parsed.get("sections", {}).get(section, [])):
-            match = _match_profile_item(existing_items, incoming)
+            match = _match_profile_item(existing_items, incoming, section)
             if match is None:
                 continue
             for field_name, value in incoming.items():
@@ -446,7 +446,7 @@ def confirm_extraction(
             )
         )
         for index, incoming in enumerate(parsed.get("sections", {}).get(section, [])):
-            match = _match_profile_item(current_items, incoming)
+            match = _match_profile_item(current_items, incoming, section)
             if match is None:
                 db.add(
                     ProfileItem(
@@ -562,18 +562,37 @@ def _choose_value(
     return resolution, True
 
 
-def _match_profile_item(items: list[ProfileItem], incoming: dict[str, Any]) -> ProfileItem | None:
-    identity = _item_identity(incoming)
+
+def _match_profile_item(
+    items: list[ProfileItem],
+    incoming: dict[str, Any],
+    section: str,
+) -> ProfileItem | None:
+    identity = _item_identity(incoming, section)
     if not identity:
         return None
+
     return next(
-        (item for item in items if _item_identity(item.data) == identity), None
+        (
+            item
+            for item in items
+            if _item_identity(item.data, section) == identity
+        ),
+        None,
     )
 
 
-def _item_identity(data: dict[str, Any]) -> str:
-    key = data.get("title") or data.get("organization") or data.get("institution") or ""
-    return normalize_skill(str(key))
+def _item_identity(data: dict[str, Any], section: str = "") -> str:
+    title = data.get("title") or data.get("organization") or data.get("institution") or ""
+
+    if section == "experience":
+        organization = data.get("organization") or ""
+        if not title or not organization:
+            return ""
+        return f"{normalize_skill(str(title))}::{normalize_skill(str(organization))}"
+
+    return normalize_skill(str(title))
+
 
 
 def normalize_skill(value: str) -> str:

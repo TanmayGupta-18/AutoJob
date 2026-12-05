@@ -87,7 +87,15 @@ def validate_extraction(raw: dict[str, Any]) -> ExtractedRequirements:
     mn, mx = _num(raw.get("min_experience_years"), 50), _num(raw.get("max_experience_years"), 60)
     if mn is not None and mx is not None and mx < mn:
         mx = None
-    if not (required or preferred or quals or resp or mn is not None):
+    if not (
+        required
+        or preferred
+        or quals
+        or resp
+        or mn is not None
+        or mx is not None
+        or raw.get("seniority")
+    ):
         raise ValueError("empty extraction")
     try:
         return ExtractedRequirements(

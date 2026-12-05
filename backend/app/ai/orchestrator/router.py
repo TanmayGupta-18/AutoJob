@@ -1,3 +1,4 @@
+
 """Ordered LLM fallback: try each configured provider; move on when one fails."""
 
 from __future__ import annotations
@@ -13,12 +14,7 @@ logger = logging.getLogger(__name__)
 
 
 class LLMRouter:
-    """Primary/fallback chain. ``complete_json`` validates output via an optional callable.
-
-    A provider is skipped when unconfigured. A provider's failure (rate limit, outage, bad or
-    schema-invalid JSON) falls through to the next one. If all fail, ``AIUnavailableError``
-    is raised so callers can degrade to deterministic behaviour.
-    """
+    """Primary/fallback chain with explicit provider-attempt logging."""
 
     def __init__(self, providers: Sequence[LLMProvider]) -> None:
         self.providers = list(providers)
@@ -41,17 +37,55 @@ class LLMRouter:
     ) -> tuple[Any, str]:
         """Return (validated_result_or_dict, provider_name)."""
         attempts: list[str] = []
+
         for provider in self.providers:
             if not provider.is_configured:
+                logger.info("LLM provider skipped: not configured",
+                            extra={"provider": provider.name})
                 continue
+
+            logger.info("LLM provider attempt started",
+                        extra={"provider": provider.name})
+
             try:
-                raw = provider.complete_json(system=system, user=user, max_tokens=max_tokens)
-                return (validate(raw) if validate else raw), provider.name
+                raw = provider.complete_json(
+                    system=system,
+                    user=user,
+                    max_tokens=max_tokens,
+                )
+                result = validate(raw) if validate else raw
+
+                logger.info("LLM provider attempt succeeded",
+                            extra={"provider": provider.name})
+
+                return result, provider.name
+
             except AIProviderError as exc:
                 attempts.append(f"{provider.name}: {exc}")
-            except (ValueError, TypeError, KeyError) as exc:  # schema validation failure
-                attempts.append(f"{provider.name}: invalid output ({type(exc).__name__})")
-            logger.warning("LLM provider failed; trying fallback", extra={"attempts": attempts})
+                logger.warning(
+                    "LLM provider attempt failed",
+                    extra={"provider": provider.name, "error": str(exc)},
+                )
+
+            except (ValueError, TypeError, KeyError) as exc:
+                attempts.append(
+                    f"{provider.name}: invalid output ({type(exc).__name__}: {exc})"
+                )
+                logger.warning(
+                    "LLM provider returned invalid output",
+                    extra={"provider": provider.name, "error": str(exc)},
+                )
+
         if not attempts:
-            raise AIUnavailableError("No LLM provider is configured.", attempts=[])
-        raise AIUnavailableError("All LLM providers failed.", attempts=attempts)
+            raise AIUnavailableError(
+                "No LLM provider is configured.",
+                attempts=[],
+            )
+
+        logger.error("All configured LLM providers failed",
+                     extra={"attempts": attempts})
+
+        raise AIUnavailableError(
+            "All LLM providers failed.",
+            attempts=attempts,
+        )

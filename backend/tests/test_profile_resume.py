@@ -5,6 +5,11 @@ from __future__ import annotations
 from io import BytesIO
 from pathlib import Path
 
+from types import SimpleNamespace
+
+from app.modules.profile.service import _match_profile_item
+from app.modules.profile.resume_processing import parse_resume
+
 import pymupdf
 import pytest
 from docx import Document
@@ -238,3 +243,103 @@ def test_resume_history_reject_and_delete_remove_private_file(
     assert deleted.status_code == 204
     assert not file_path.exists()
     assert profile_client.get("/api/v1/profile/resumes").json()["resumes"] == []
+
+def test_experience_matching_distinguishes_different_organizations():
+    existing = [
+        SimpleNamespace(
+            data={
+                "title": "Project Manager",
+                "organization": "Tech Mahindra Ltd",
+            }
+        )
+    ]
+
+    incoming = {
+        "title": "Project Manager",
+        "organization": "L&T Technology Services Ltd",
+    }
+
+    assert _match_profile_item(existing, incoming, "experience") is None
+
+
+def test_experience_matching_updates_same_organization():
+    existing_item = SimpleNamespace(
+        data={
+            "title": "Project Manager",
+            "organization": "Tech Mahindra Ltd",
+        }
+    )
+
+    incoming = {
+        "title": "Project Manager",
+        "organization": "Tech Mahindra Ltd",
+    }
+
+    assert (
+        _match_profile_item([existing_item], incoming, "experience")
+        is existing_item
+    )
+
+
+def test_experience_without_organization_does_not_match():
+    existing = [
+        SimpleNamespace(
+            data={
+                "title": "Project Manager",
+                "organization": "Tech Mahindra Ltd",
+            }
+        )
+    ]
+
+    incoming = {"title": "Project Manager"}
+
+    assert _match_profile_item(existing, incoming, "experience") is None
+
+
+@pytest.mark.parametrize(
+    "experience_text",
+    [
+        "Software Engineer at Google\nJan 2024 - Present\nBuilt backend services",
+        "Software Engineer\nGoogle | Jan 2024 - Present\nBuilt backend services",
+        "Software Engineer | Google | Jan 2024 - Present\nBuilt backend services",
+    ],
+)
+def test_resume_parser_supports_common_experience_formats(experience_text: str):
+    parsed = parse_resume(f"Experience\n{experience_text}")
+    entries = parsed["sections"]["experience"]
+
+    assert len(entries) == 1
+    assert entries[0]["title"] == "Software Engineer"
+    assert entries[0]["organization"] == "Google"
+    assert entries[0]["date_range"] == "Jan 2024 - Present"
+    assert "Built backend services" in entries[0]["details"]
+
+
+@pytest.mark.parametrize(
+    "experience_text",
+    [
+        (
+            "Software Engineer at Google\nJan 2024 - Present\nBuilt backend services\n\n"
+            "Backend Developer at Microsoft\nJan 2022 - Dec 2023\nMaintained APIs"
+        ),
+        (
+            "Software Engineer\nGoogle | Jan 2024 - Present\nBuilt backend services\n\n"
+            "Backend Developer\nMicrosoft | Jan 2022 - Dec 2023\nMaintained APIs"
+        ),
+        (
+            "Software Engineer | Google | Jan 2024 - Present\nBuilt backend services\n\n"
+            "Backend Developer | Microsoft | Jan 2022 - Dec 2023\nMaintained APIs"
+        ),
+    ],
+)
+def test_resume_parser_keeps_multiple_experience_entries_separate(
+    experience_text: str,
+):
+    parsed = parse_resume(f"Experience\n{experience_text}")
+    entries = parsed["sections"]["experience"]
+
+    assert len(entries) == 2
+    assert entries[0]["title"] == "Software Engineer"
+    assert entries[0]["organization"] == "Google"
+    assert entries[1]["title"] == "Backend Developer"
+    assert entries[1]["organization"] == "Microsoft"

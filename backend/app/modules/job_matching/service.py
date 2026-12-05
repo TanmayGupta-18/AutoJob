@@ -183,26 +183,34 @@ def persist_requirements(db: Session, job: Job, req: ExtractedRequirements) -> N
     db.flush()
 
 
-def ensure_requirements(db: Session, job: Job, toolkit) -> ExtractedRequirements:
+def ensure_requirements(
+    db: Session, job: Job, toolkit, *, force_extraction: bool = False
+) -> ExtractedRequirements:
     cached = load_cached_requirements(db, job)
+
+    if force_extraction:
+        req = extract_requirements(toolkit.llm, job.title, job.description_text)
+
+        if cached is None or req.source != "heuristic":
+            persist_requirements(db, job, req)
+            return req
+
+        # Preserve existing requirements if forced AI extraction fails.
+        return cached
 
     if cached is None:
         req = extract_requirements(toolkit.llm, job.title, job.description_text)
         persist_requirements(db, job, req)
         return req
 
-    # Keep successful LLM extraction results cached.
     if cached.source != "heuristic":
         return cached
 
-    # Don't retry if no LLM provider is configured.
     if not toolkit.llm.is_available:
         return cached
 
-    # Retry AI extraction for previously heuristic-extracted jobs.
     req = extract_requirements(toolkit.llm, job.title, job.description_text)
 
-    # Preserve existing cached requirements if AI extraction still fails.
     if req.source == "heuristic":
         return cached
 
@@ -267,7 +275,15 @@ def _upsert_gap_analysis(db: Session, profile: UserProfile, job: Job, outcome: M
 
 
 def evaluate_job(
-    db: Session, settings: Any, toolkit, job: Job, profile: UserProfile, candidate: Candidate, *, force: bool = False
+    db: Session,
+    settings: Any,
+    toolkit,
+    job: Job,
+    profile: UserProfile,
+    candidate: Candidate,
+    *,
+    force: bool = False,
+    force_extraction: bool = False,
 ) -> tuple[JobMatch, bool]:
     """Return (match, recomputed). Reuses the stored match when profile and job are unchanged."""
         # Serialize evaluations for the same job to prevent concurrent duplicate inserts.
@@ -283,7 +299,9 @@ def evaluate_job(
         if ex.get("profile_fingerprint") == pfp and ex.get("job_fingerprint") == jfp:
             return existing, False
 
-    requirements = ensure_requirements(db, job, toolkit)
+    requirements = ensure_requirements(
+        db, job, toolkit, force_extraction=force_extraction
+    )
     outcome = run_match(
         toolkit=toolkit, candidate=candidate, requirements=requirements,
         job=job_context(job), thresholds=_thresholds(settings),

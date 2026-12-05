@@ -37,8 +37,13 @@ SECTION_ALIASES: dict[str, tuple[str, ...]] = {
         "academic projects", "project experience",
     ),
     "certifications": (
-        "certifications", "certificates", "licenses",
-        "licences", "professional certifications",
+        "certifications",
+        "certificates",
+        "licenses",
+        "licences",
+        "professional certifications",
+        "certifications & training",
+        "certifications and training",
     ),
     "achievements": (
         "achievements", "awards", "honors", "accomplishments",
@@ -212,6 +217,15 @@ def parse_resume(text: str) -> dict[str, Any]:
 
         heading = _section_heading(line)
 
+        # "Key Projects" belongs to the current employer's experience entry.
+        if (
+            heading == "projects"
+            and current == "experience"
+            and re.sub(r"[^a-z]", "", line.lower()) == "keyprojects"
+        ):
+            buckets["experience"].append(line)
+            continue
+
         if heading:
             current = heading
             continue
@@ -269,8 +283,13 @@ def _parse_skills(lines: list[str]) -> list[str]:
     return found
 
 
+def _normalize_line(line: str) -> str:
+    return re.sub(r"[\u200b\u200c\u200d\ufeff]", "", line).strip()
+
+
 def _is_bullet(line: str) -> bool:
-    return bool(re.match(r"^\s*[-*•▪◦‣]\s+", line))
+    line = _normalize_line(line)
+    return bool(re.match(r"^\s*[-*•▪◦‣]\s*", line))
 
 
 def _contains_date(line: str) -> bool:
@@ -286,15 +305,93 @@ def _contains_date(line: str) -> bool:
     )
 
 
-def _split_entry_groups(lines: list[str]) -> list[list[str]]:
-    """Group lines using blank separators and conservative entry boundaries."""
+def _split_entry_groups(
+    lines: list[str], section: str = ""
+) -> list[list[str]]:
+    """Group experience entries by actual role headings."""
+    if section == "certifications":
+        groups: list[list[str]] = []
+        current: list[str] = []
 
-    groups: list[list[str]] = []
-    current: list[str] = []
+        for raw_line in lines:
+            line = _normalize_line(raw_line)
+
+            if not line:
+                continue
+
+            if _is_bullet(line):
+                if current:
+                    groups.append(current)
+                current = [line]
+            elif current:
+                current.append(line)
+
+        if current:
+            groups.append(current)
+
+        return groups
+    if section == "experience":
+        groups: list[list[str]] = []
+        current: list[str] = []
+
+        for raw_line in lines:
+            line = _normalize_line(raw_line)
+
+            if not line:
+                if current:
+                    groups.append(current)
+                    current = []
+                continue
+
+            is_compact_heading = (
+                "|" in line and _extract_date_range(line) is not None
+            )
+
+            is_at_heading = bool(
+                re.search(r"\s+at\s+", line, re.I)
+            )
+
+            if is_at_heading:
+                if current:
+                    groups.append(current)
+
+                current = [line]
+                continue
+
+            if is_compact_heading:
+                # A standalone title immediately before a company/date
+                # line belongs to the same experience entry.
+                is_continuation = (
+                    len(current) == 1
+                    and "|" not in current[0]
+                    and not _contains_date(current[0])
+                    and not _is_bullet(current[0])
+                )
+
+                if current and not is_continuation:
+                    groups.append(current)
+                    current = []
+
+                current.append(line)
+                continue
+
+            if not current:
+                current = [line]
+            else:
+                current.append(line)
+
+        if current:
+            groups.append(current)
+
+        return groups
+
+    # Preserve the previous grouping behaviour for other sections.
+    groups = []
+    current = []
     current_has_date = False
 
     for raw_line in lines:
-        line = raw_line.strip()
+        line = _normalize_line(raw_line)
 
         if not line:
             if current:
@@ -303,8 +400,6 @@ def _split_entry_groups(lines: list[str]) -> list[list[str]]:
                 current_has_date = False
             continue
 
-        # A new non-bullet heading after a dated entry usually starts
-        # the next job, project, or qualification.
         if current and current_has_date and not _is_bullet(line):
             groups.append(current)
             current = []
@@ -320,13 +415,12 @@ def _split_entry_groups(lines: list[str]) -> list[list[str]]:
 
     return groups
 
-
 def _parse_grouped_items(
     section: str, lines: list[str]
 ) -> list[dict[str, str]]:
     items: list[dict[str, str]] = []
 
-    for group in _split_entry_groups(lines):
+    for group in _split_entry_groups(lines, section):
         item = _parse_item_group(section, group)
 
         if item:
@@ -335,13 +429,42 @@ def _parse_grouped_items(
     return items
 
 
+
+_DATE_MONTH = (
+    r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|"
+    r"Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|"
+    r"Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+)
+
+_DATE_VALUE = rf"(?:{_DATE_MONTH}\.?\s+\d{{4}}|\d{{4}})"
+
+_DATE_RANGE_PATTERN = re.compile(
+    rf"(?P<start>{_DATE_VALUE})\s*"
+    rf"(?:-|[\u2013\u2014]|to)\s*"
+    rf"(?P<end>{_DATE_VALUE}|present|current)",
+    re.I,
+)
+
+
+def _extract_date_range(line: str) -> tuple[str, str] | None:
+    match = _DATE_RANGE_PATTERN.search(line)
+
+    if not match:
+        return None
+
+    prefix = line[:match.start()].strip(" ,|-\t")
+    date_range = match.group(0).strip()
+
+    return prefix, date_range
+
+
 def _parse_item_group(
     section: str, lines: list[str]
 ) -> dict[str, str]:
     cleaned = [
-        re.sub(r"^\s*[-*•▪◦‣]\s*", "", line).strip()
+        re.sub(r"^\s*[-*•▪◦‣]\s*", "", _normalize_line(line)).strip()
         for line in lines
-        if line.strip()
+        if _normalize_line(line)
     ]
 
     if not cleaned:
@@ -349,37 +472,50 @@ def _parse_item_group(
 
     source_excerpt = "\n".join(lines)[:4000]
     first_line = cleaned[0]
+    remaining = cleaned[1:]
 
     item: dict[str, str] = {
         "title": first_line[:255],
         "source_excerpt": source_excerpt,
     }
 
-    remaining = cleaned[1:]
-
-    # Handle compact formats such as:
-    # Software Engineer | ABC Ltd | Jan 2024 - Present
+    # Parse compact headings such as:
+    # Project Manager | Tech Mahindra Ltd Sep 2024 – Dec 2025
     if "|" in first_line:
-        parts = [
-            part.strip()
-            for part in first_line.split("|")
-            if part.strip()
-        ]
+        if section == "experience":
+            title_part, right_part = first_line.split("|", 1)
+            item["title"] = title_part.strip()[:255]
 
-        if parts:
-            item["title"] = parts[0][:255]
+            date_parts = _extract_date_range(right_part)
 
-        if section == "experience" and len(parts) > 1:
-            item["organization"] = parts[1][:255]
+            if date_parts:
+                organization, date_range = date_parts
 
-        elif section == "education" and len(parts) > 1:
-            item["institution"] = parts[1][:255]
+                if organization:
+                    item["organization"] = organization[:255]
 
-        if len(parts) > 2:
-            item["date_range"] = parts[2][:120]
+                item["date_range"] = date_range[:120]
+            else:
+                item["organization"] = right_part.strip()[:255]
 
-        if len(parts) > 3:
-            remaining.insert(0, " | ".join(parts[3:]))
+        else:
+            parts = [
+                part.strip()
+                for part in first_line.split("|")
+                if part.strip()
+            ]
+
+            if parts:
+                item["title"] = parts[0][:255]
+
+            if section == "education" and len(parts) > 1:
+                item["institution"] = parts[1][:255]
+
+            if len(parts) > 2:
+                item["date_range"] = parts[2][:120]
+
+            if len(parts) > 3:
+                remaining.insert(0, " | ".join(parts[3:]))
 
     # Handle formats such as "Developer at Company".
     if section == "experience":
@@ -387,13 +523,29 @@ def _parse_item_group(
 
         if match:
             item["title"] = match.group(1).strip()[:255]
-            item["organization"] = match.group(2).strip()[:255]
+            item.setdefault("organization", match.group(2).strip()[:255])
 
-    # Assign dates, institution/company names, and descriptions.
     details: list[str] = []
 
     for line in remaining:
-        if _contains_date(line) and "date_range" not in item:
+        date_parts = _extract_date_range(line)
+
+        if date_parts and "date_range" not in item:
+            prefix, date_range = date_parts
+            item["date_range"] = date_range[:120]
+
+            if section == "experience" and prefix and "organization" not in item:
+                item["organization"] = prefix[:255]
+            elif prefix:
+                details.append(prefix)
+
+            continue
+
+        if (
+            section == "education"
+            and _contains_date(line)
+            and "date_range" not in item
+        ):
             item["date_range"] = line[:120]
             continue
 
